@@ -1,0 +1,8 @@
+*.o
+*.a
+*-protocol.c
+*-protocol.h
+/wmaker
+/dwl
+/sway
+examples/compositor
