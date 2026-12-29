@@ -43,9 +43,10 @@ make install
 
 software fb build:
 
+```sh
 make BACKEND=fbdev
 make install
-
+```
 
 ## examples (it could definetely be worse, it just would take some time.) 
 
