@@ -57,7 +57,7 @@ static void xdg_surface_commit(struct wls_surface *surf) {
 			view->srv->cb.view_map(view->srv, view);
 		}
 	} else if (!surf->has_buffer && view->mapped) {
-		/* Committing a NULL buffer unmaps the XDG toplevel view */
+		/* committing a null buffer unmaps the xdg toplevel view */
 		view->mapped = false;
 		wl_list_remove(&view->link);
 
@@ -188,7 +188,9 @@ static void toplevel_handle_set_title(struct wl_client *client, struct wl_resour
 				      const char *title) {
 	(void)client;
 	struct wls_view *view = wl_resource_get_user_data(res);
-	if (!view) return;
+	if (!view) {
+		return;
+	}
 	free(view->title);
 	view->title = title ? strdup(title) : NULL;
 }
@@ -197,7 +199,9 @@ static void toplevel_handle_set_app_id(struct wl_client *client, struct wl_resou
 				       const char *app_id) {
 	(void)client;
 	struct wls_view *view = wl_resource_get_user_data(res);
-	if (!view) return;
+	if (!view) {
+		return;
+	}
 	free(view->app_id);
 	view->app_id = app_id ? strdup(app_id) : NULL;
 }
@@ -238,7 +242,9 @@ static void toplevel_handle_set_fullscreen(struct wl_client *client, struct wl_r
 					   struct wl_resource *output_res) {
 	(void)client;
 	struct wls_view *view = wl_resource_get_user_data(res);
-	if (!view) return;
+	if (!view) {
+		return;
+	}
 	if (output_res) {
 		view->output = wl_resource_get_user_data(output_res);
 	}
@@ -251,7 +257,9 @@ static void toplevel_handle_set_fullscreen(struct wl_client *client, struct wl_r
 static void toplevel_handle_unset_fullscreen(struct wl_client *client, struct wl_resource *res) {
 	(void)client;
 	struct wls_view *view = wl_resource_get_user_data(res);
-	if (!view) return;
+	if (!view) {
+		return;
+	}
 	view->fullscreen = false;
 	if (view->srv->cb.view_request_fullscreen) {
 		view->srv->cb.view_request_fullscreen(view->srv, view, false);
@@ -275,6 +283,49 @@ static const struct xdg_toplevel_interface toplevel_impl = {
 	.set_minimized = stub_noop,
 };
 
+struct wls_positioner {
+	int32_t w, h, ax, ay, aw, ah, ox, oy;
+	uint32_t anchor, gravity;
+};
+
+static void configure_popup(struct wls_view *view, struct wls_view *parent,
+			    struct wl_resource *pop, struct wl_resource *pos_res) {
+	struct wls_positioner *p = pos_res ? wl_resource_get_user_data(pos_res) : NULL;
+	int32_t w = (p && p->w > 0) ? p->w : 200;
+	int32_t h = (p && p->h > 0) ? p->h : 200;
+	int32_t x = p ? p->ax + p->ox : 0;
+	int32_t y = p ? p->ay + p->oy : 0;
+
+	if (p) {
+		if (p->anchor & XDG_POSITIONER_ANCHOR_RIGHT) {
+			x += p->aw;
+		} else if (!(p->anchor & XDG_POSITIONER_ANCHOR_LEFT)) {
+			x += p->aw / 2;
+		}
+
+		if (p->anchor & XDG_POSITIONER_ANCHOR_BOTTOM) {
+			y += p->ah;
+		} else if (!(p->anchor & XDG_POSITIONER_ANCHOR_TOP)) {
+			y += p->ah / 2;
+		}
+
+		if (p->gravity & XDG_POSITIONER_GRAVITY_LEFT) {
+			x -= w;
+		}
+		if (p->gravity & XDG_POSITIONER_GRAVITY_TOP) {
+			y -= h;
+		}
+	}
+
+	if (view->surface) {
+		view->surface->sub_x = x + (parent ? parent->geo_x : 0) - view->geo_x;
+		view->surface->sub_y = y + (parent ? parent->geo_y : 0) - view->geo_y;
+	}
+
+	xdg_popup_send_configure(pop, x, y, w, h);
+	xdg_surface_send_configure(view->xdg_surface, wl_display_next_serial(view->srv->display));
+}
+
 static void popup_handle_grab(struct wl_client *client, struct wl_resource *res,
 			      struct wl_resource *seat_res, uint32_t serial) {
 	(void)client;
@@ -286,9 +337,12 @@ static void popup_handle_grab(struct wl_client *client, struct wl_resource *res,
 static void popup_handle_reposition(struct wl_client *client, struct wl_resource *res,
 				    struct wl_resource *pos_res, uint32_t token) {
 	(void)client;
-	(void)res;
-	(void)pos_res;
-	(void)token;
+	struct wls_view *view = wl_resource_get_user_data(res);
+	if (!view) {
+		return;
+	}
+	xdg_popup_send_repositioned(res, token);
+	configure_popup(view, NULL, res, pos_res);
 }
 
 static const struct xdg_popup_interface popup_impl = {
@@ -315,7 +369,6 @@ static void xdg_surface_get_toplevel(struct wl_client *client, struct wl_resourc
 static void xdg_surface_get_popup(struct wl_client *client, struct wl_resource *res,
 				  uint32_t id, struct wl_resource *parent_res,
 				  struct wl_resource *pos_res) {
-	(void)pos_res;
 	struct wls_view *view = wl_resource_get_user_data(res);
 	struct wls_view *parent = parent_res ? wl_resource_get_user_data(parent_res) : NULL;
 
@@ -333,8 +386,7 @@ static void xdg_surface_get_popup(struct wl_client *client, struct wl_resource *
 		wl_list_insert(parent->surface->subsurfaces.prev, &view->surface->sub_link);
 	}
 
-	xdg_popup_send_configure(pop, 0, 0, 200, 200);
-	xdg_surface_send_configure(res, wl_display_next_serial(view->srv->display));
+	configure_popup(view, parent, pop, pos_res);
 }
 
 static void xdg_surface_set_geometry(struct wl_client *client, struct wl_resource *res,
@@ -364,14 +416,68 @@ static const struct xdg_surface_interface xdg_surface_impl = {
 	.ack_configure = xdg_surface_ack_configure,
 };
 
+static void pos_handle_set_size(struct wl_client *client, struct wl_resource *res,
+				int32_t width, int32_t height) {
+	(void)client;
+	struct wls_positioner *p = wl_resource_get_user_data(res);
+	if (p) {
+		p->w = width;
+		p->h = height;
+	}
+}
+
+static void pos_handle_set_anchor_rect(struct wl_client *client, struct wl_resource *res,
+				       int32_t x, int32_t y, int32_t width, int32_t height) {
+	(void)client;
+	struct wls_positioner *p = wl_resource_get_user_data(res);
+	if (p) {
+		p->ax = x;
+		p->ay = y;
+		p->aw = width;
+		p->ah = height;
+	}
+}
+
+static void pos_handle_set_anchor(struct wl_client *client, struct wl_resource *res,
+				  uint32_t anchor) {
+	(void)client;
+	struct wls_positioner *p = wl_resource_get_user_data(res);
+	if (p) {
+		p->anchor = anchor;
+	}
+}
+
+static void pos_handle_set_gravity(struct wl_client *client, struct wl_resource *res,
+				   uint32_t gravity) {
+	(void)client;
+	struct wls_positioner *p = wl_resource_get_user_data(res);
+	if (p) {
+		p->gravity = gravity;
+	}
+}
+
+static void pos_handle_set_offset(struct wl_client *client, struct wl_resource *res,
+				  int32_t x, int32_t y) {
+	(void)client;
+	struct wls_positioner *p = wl_resource_get_user_data(res);
+	if (p) {
+		p->ox = x;
+		p->oy = y;
+	}
+}
+
+static void destroy_positioner(struct wl_resource *res) {
+	free(wl_resource_get_user_data(res));
+}
+
 static const struct xdg_positioner_interface positioner_impl = {
 	.destroy = wls_destroy_resource,
-	.set_size = stub_noop_2i,
-	.set_anchor_rect = xdg_surface_set_geometry,
-	.set_anchor = stub_noop_u,
-	.set_gravity = stub_noop_u,
+	.set_size = pos_handle_set_size,
+	.set_anchor_rect = pos_handle_set_anchor_rect,
+	.set_anchor = pos_handle_set_anchor,
+	.set_gravity = pos_handle_set_gravity,
 	.set_constraint_adjustment = stub_noop_u,
-	.set_offset = stub_noop_2i,
+	.set_offset = pos_handle_set_offset,
 	.set_reactive = stub_noop,
 	.set_parent_size = stub_noop_2i,
 	.set_parent_configure = stub_noop_u,
@@ -379,11 +485,21 @@ static const struct xdg_positioner_interface positioner_impl = {
 
 static void wm_create_positioner(struct wl_client *client, struct wl_resource *res,
 				 uint32_t id) {
+	struct wls_positioner *p = calloc(1, sizeof(*p));
+	if (!p) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+
 	struct wl_resource *pos = wl_resource_create(client, &xdg_positioner_interface,
 						     wl_resource_get_version(res), id);
-	if (pos) {
-		wl_resource_set_implementation(pos, &positioner_impl, NULL, NULL);
+	if (!pos) {
+		free(p);
+		wl_client_post_no_memory(client);
+		return;
 	}
+
+	wl_resource_set_implementation(pos, &positioner_impl, p, destroy_positioner);
 }
 
 static void wm_get_xdg_surface(struct wl_client *client, struct wl_resource *res,
@@ -439,7 +555,7 @@ static void deco_handle_set_mode(struct wl_client *client, struct wl_resource *r
 				 uint32_t mode) {
 	(void)client;
 	(void)mode;
-	/* Force server-side decorations regardless of client preference */
+	/* server side decorations regardless of client preference */
 	zxdg_toplevel_decoration_v1_send_configure(res, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
 }
 
