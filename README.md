@@ -16,7 +16,7 @@ the name also reflects to the current state of wayland
 
 - it renders: drm/kms, gbm, egl, openGL es 2, linux-dmabuf v1 (v4 feedback).
 
-    - software (lmao in 2026 upgrade): fbdev and pixman
+    - software (lmao in 2027 upgrade): fbdev and pixman
 
 - it can sit and listen: libseat, libinput, xkbcommon.
 
